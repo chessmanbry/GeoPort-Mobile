@@ -22,6 +22,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
     #if !ROUTES_ONLY
     @EnvironmentObject private var pairing: PairingStore
+    @EnvironmentObject private var maintenance: Maintenance
     @AppStorage("geoport.backgroundRoutes") private var backgroundRoutes = true
     @State private var showSettings = false
     @State private var routeMode = false
@@ -60,6 +61,19 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             header.padding(.horizontal, 14).padding(.vertical, 6)
+            #if !ROUTES_ONLY
+            Button { showSettings = true } label: {
+                TimelineView(.periodic(from: .now, by: 300)) { context in
+                    HStack(spacing: 6) {
+                        Label(maintenance.window.label(at: context.date), systemImage: "calendar.badge.clock")
+                            .foregroundStyle(maintenance.window.due(at: context.date) ? Color.orange : .secondary)
+                        Spacer()
+                        Text(maintenance.update.map { "新版 \($0.version)" } ?? "續簽與更新")
+                        Image(systemName: "chevron.right")
+                    }.font(.caption.weight(.semibold))
+                }
+            }.padding(.horizontal, 18).padding(.bottom, 7)
+            #endif
             map.frame(minHeight: 120)
             ViewThatFits(in: .vertical) {
                 panel.fixedSize(horizontal: false, vertical: true)

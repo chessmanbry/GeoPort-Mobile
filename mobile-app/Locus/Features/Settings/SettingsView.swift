@@ -29,6 +29,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                MaintenanceSection()
                 Section {
                     Label {
                         Text(pairing.hasPairingFile ? "已匯入 RPPairing 配對檔" : "尚未匯入配對檔")

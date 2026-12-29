@@ -1,4 +1,7 @@
-# GeoPort Mobile 1.1.1｜隱私與建置說明
+# GeoPort Mobile 1.2.0｜隱私與建置說明
+
+[SideStore 手機續簽、安裝與更新捷徑](SIDESTORE.md) · [下載最新測試版](https://github.com/chessmanbry/GeoPort-Mobile/releases/latest)
+
 
 [安裝及實機驗收](SETUP.md)
 
@@ -10,6 +13,8 @@
 
 ## 資料流與保護
 
+- Locus 在首次開啟及切回前景時可向 GitHub 檢查新版，設定可以關閉。透過捷徑進行的檢查另由手機的個人自動化控制。更新檢查不傳送座標、帳號、描述檔或配對資料。請參考 [SideStore 資料與發佈說明](SIDESTORE.md)。
+- 效期取自 App 自己的內嵌描述檔，只用來顯示和提醒。未知效期會提示到 SideStore 核對。通知由使用者選擇啟用。GeoPort 不代管簽署憑證。
 - App 不要求讀取真實 GPS，不再使用持續背景定位或靜音音訊。Locus 僅在使用者開啟背景移動並按下兩點路線的開始按鈕時，向 iOS 26 以上申請 [Apple 持續背景任務](https://developer.apple.com/documentation/backgroundtasks/performing-long-running-tasks-on-ios-and-ipados)。任務使用立即執行策略，不排隊補跑。進度依成功送出的路程計算，系統介面只顯示移動模式和進度，不含地名或座標。
 - 背景執行須由系統核准。尚未核准、系統拒絕或未開啟時，離開 App 會暫停移動。抵達、停止或連線失敗都會結束任務。取消或逾時時嘗試清除模擬定位。強制關閉或系統直接終止程序時不保證收到通知。定點與抵達後的停留不會申請背景執行。
 - Apple 地圖載入地圖資料。按下搜尋會將查詢交由 Apple 處理。道路規劃會送出起終點與交通模式。直線計算在本機完成。地圖服務仍可能連網。

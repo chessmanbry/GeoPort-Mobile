@@ -12,6 +12,8 @@ struct RoutesApp: App {
 
 @main
 struct LocusApp: App {
+    @StateObject private var maintenance = Maintenance.shared
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session = SpoofSession()
     @StateObject private var pairing = PairingStore()
     @AppStorage(SetupGate.defaultsKey) private var setupComplete = false
@@ -35,6 +37,11 @@ struct LocusApp: App {
             }
             .environmentObject(session)
             .environmentObject(pairing)
+            .environmentObject(maintenance)
+            .task(id: scenePhase) {
+                Maintenance.runningSession = session
+                if scenePhase == .active { await maintenance.foreground() }
+            }
             .preferredColorScheme(.light)
             .onAppear {
                 if !setupComplete, pairing.hasPairingFile, !SetupGate.isInProgress {

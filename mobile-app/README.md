@@ -1,4 +1,7 @@
-# GeoPort Mobile · iOS 測試版 1.1.1
+# GeoPort Mobile · iOS 測試版 1.2.0
+
+[SideStore 手機續簽、安裝與更新捷徑](SIDESTORE.md) · [下載最新測試版](https://github.com/chessmanbry/GeoPort-Mobile/releases/latest)
+
 
 [開啟 Xcode 專案](Locus.xcodeproj) · [安裝與操作](SETUP.md) · [隱私、驗證與來源](MOBILE-README.md)
 

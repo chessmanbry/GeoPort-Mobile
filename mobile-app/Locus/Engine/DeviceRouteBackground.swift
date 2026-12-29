@@ -18,6 +18,12 @@ final class DeviceRouteBackground: RouteBackground {
             event(.denied)
             return
         }
+        // Some signing tools rewrite the bundle ID without updating the permitted task prefix.
+        let allowed = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]
+        guard allowed?.contains(bundle + ".route.*") == true else {
+            event(.denied)
+            return
+        }
         let id = bundle + ".route." + UUID().uuidString
         self.identifier = id
         self.length = length

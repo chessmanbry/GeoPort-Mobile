@@ -1,4 +1,7 @@
-# GeoPort Mobile 1.1.1（5）｜iPhone 安裝與驗收
+# GeoPort Mobile 1.2.0（6）｜iPhone 安裝與驗收
+
+[SideStore 手機續簽、安裝與更新捷徑](SIDESTORE.md) · [下載最新測試版](https://github.com/chessmanbry/GeoPort-Mobile/releases/latest)
+
 
 ## 用 Xcode 安裝
 

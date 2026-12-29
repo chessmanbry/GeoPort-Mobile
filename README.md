@@ -1,4 +1,7 @@
-**iOS 測試版 1.1.1** 支援兩點移動、步行與單車速度、常用地點。iOS 26 以上可申請背景移動。[iPhone 安裝與操作](mobile-app/SETUP.md) · [隱私與上架準備](mobile-app/MOBILE-README.md)
+**GeoPort Mobile iOS 1.2.0** 支援 SideStore 續簽與更新捷徑、效期提醒、兩點移動和常用地點。
+
+[SideStore 首次設定與自動化](mobile-app/SIDESTORE.md) · [最新 Release](https://github.com/chessmanbry/GeoPort-Mobile/releases/latest) · [地圖與定位操作](mobile-app/SETUP.md) · [隱私與上架準備](mobile-app/MOBILE-README.md)
+
 
 手機版請從 [GeoPort Mobile 開發與安裝](MOBILE-DEVELOPMENT.md) 開始，並用 VS Code 開啟 `GeoPort.code-workspace`。
 
