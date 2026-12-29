@@ -1,0 +1,2 @@
+// Optional local setting: DEVELOPMENT_TEAM = your Apple Team ID
+#include? "DeveloperSettings.xcconfig"

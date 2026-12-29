@@ -1,8 +1,6 @@
 import Foundation
 import idevice
 import UIKit
-import UserNotifications
-import CoreLocation
 
 /// Runs idevice's iOS 27+ pairable-host flow on-device.
 ///
@@ -25,10 +23,10 @@ final class PairOnDeviceService: ObservableObject {
     @Published private(set) var debugPort: UInt16?
 
     private var worker: Thread?
-    private let callbackBox = PairCallbackBox()
+    private var callbackBox = PairCallbackBox()
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
-    private let keepAlive = PairingKeepAlive()
-    private let audioKeepAlive = SilentAudioKeepAlive()
+    private weak var store: PairingStore?
+    private var timeout: Task<Void, Never>?
     private let advertiser = PairableHostAdvertiser()
 
     var isBusy: Bool {
@@ -43,23 +41,19 @@ final class PairOnDeviceService: ObservableObject {
         phase = .advertising
         pin = nil
         debugPort = nil
+        callbackBox = PairCallbackBox()
         callbackBox.owner = self
-
-        requestNotificationPermission()
+        store = pairingStore
         beginKeepAlive()
-
-        _ = pairingStore.pairingURL
-        try? FileManager.default.createDirectory(
-            at: pairingStore.pairingURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-
-        let outputPath = pairingStore.pairingURL.path
+        timeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(120)) } catch { return }
+            self?.handleFailure("配對逾時，請再試一次。")
+        }
         let box = callbackBox
 
         worker = Thread {
             autoreleasepool {
-                Self.runBlockingAccept(outputPath: outputPath, box: box)
+                Self.runBlockingAccept(box: box)
             }
         }
         worker?.name = "locus.pairable-host"
@@ -102,32 +96,26 @@ final class PairOnDeviceService: ObservableObject {
             minVer: minVer
         )
         phase = .advertising
-        NSLog("[Locus] listening on %u, Bonjour id=%@", port, serviceIdentifier)
     }
 
     fileprivate func handleConnected() {
         phase = .deviceConnected
-        Self.postPlainNotification(
-            title: "Locus connected",
-            body: "Generating pairing code…"
-        )
     }
 
     fileprivate func handlePIN(_ value: String) {
         pin = value
         phase = .awaitingPIN(value)
-        Self.postPINNotification(value)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
-    fileprivate func handleSuccess() {
-        pin = nil
-        phase = .succeeded
-        teardown()
-        Self.postPlainNotification(
-            title: "Locus paired",
-            body: "RPPairing is ready. Connect LocalDevVPN, then teleport."
-        )
+    fileprivate func handleSuccess(_ data: Data) {
+        guard let store, isBusy else { return }
+        do {
+            try store.installPairingData(data)
+            pin = nil
+            phase = .succeeded
+            teardown()
+        } catch { handleFailure("無法儲存配對資料，請重新配對。") }
     }
 
     fileprivate func handleFailure(_ message: String) {
@@ -137,55 +125,29 @@ final class PairOnDeviceService: ObservableObject {
     }
 
     private func teardown() {
+        callbackBox.owner = nil
+        timeout?.cancel()
+        timeout = nil
         advertiser.stop()
         endKeepAlive()
     }
 
     private func beginKeepAlive() {
         UIApplication.shared.isIdleTimerDisabled = true
-        keepAlive.start()
-        audioKeepAlive.start()
         guard backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "locus.pairable-host") { [weak self] in
-            self?.endKeepAlive()
+            self?.handleFailure("背景時間已結束，請重新配對。")
         }
     }
 
     private func endKeepAlive() {
         UIApplication.shared.isIdleTimerDisabled = false
-        keepAlive.stop()
-        audioKeepAlive.stop()
         guard backgroundTask != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
     }
 
-    private func requestNotificationPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-    }
-
-    private static func postPINNotification(_ pin: String) {
-        let content = UNMutableNotificationContent()
-        content.title = "Locus pairing code"
-        content.body = pin
-        content.sound = .default
-        if #available(iOS 15.0, *) {
-            content.interruptionLevel = .timeSensitive
-        }
-        let request = UNNotificationRequest(identifier: "locus.pairing.pin", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
-    }
-
-    private static func postPlainNotification(title: String, body: String) {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        let request = UNNotificationRequest(identifier: "locus.pairing.status.\(UUID().uuidString)", content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
-    }
-
-    nonisolated private static func runBlockingAccept(outputPath: String, box: PairCallbackBox) {
+    nonisolated private static func runBlockingAccept(box: PairCallbackBox) {
         let name = "Locus"
         let model = "Mac17,7"
 
@@ -211,70 +173,29 @@ final class PairOnDeviceService: ObservableObject {
         }
 
         if let err {
-            let message: String
-            if let cMessage = err.pointee.message {
-                message = String(cString: cMessage)
-            } else {
-                message = "Unknown pairing error (\(err.pointee.code))"
-            }
             idevice_error_free(err)
-            DispatchQueue.main.async { box.owner?.handleFailure(message) }
+            DispatchQueue.main.async { box.owner?.handleFailure("配對未完成，請確認配對碼並重試。") }
             return
         }
-
         guard let outFile else {
-            DispatchQueue.main.async {
-                box.owner?.handleFailure("Pairing finished but no pairing file was returned.")
-            }
+            DispatchQueue.main.async { box.owner?.handleFailure("未收到配對檔。") }
             return
         }
-
         defer { rp_pairing_file_free(outFile) }
-
-        let parent = (outputPath as NSString).deletingLastPathComponent
-        try? FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
-
-        let writeError = outputPath.withCString { path in
-            rp_pairing_file_write(outFile, path)
-        }
-        if let writeError {
-            let message: String
-            if let cMessage = writeError.pointee.message {
-                message = String(cString: cMessage)
-            } else {
-                message = "Failed to write pairing file"
-            }
-            idevice_error_free(writeError)
-            DispatchQueue.main.async {
-                box.owner?.handleFailure("Paired, but failed to save file: \(message)")
-            }
+        var buffer: UnsafeMutablePointer<UInt8>?
+        var length: UInt = 0
+        if let error = rp_pairing_file_to_bytes(outFile, &buffer, &length) {
+            idevice_error_free(error)
+            DispatchQueue.main.async { box.owner?.handleFailure("無法讀取配對檔。") }
             return
         }
-
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: outputPath)
-        DispatchQueue.main.async { box.owner?.handleSuccess() }
-    }
-}
-
-private final class PairingKeepAlive: NSObject, CLLocationManagerDelegate {
-    private let manager = CLLocationManager()
-
-    override init() {
-        super.init()
-        manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
-        manager.pausesLocationUpdatesAutomatically = false
-        manager.allowsBackgroundLocationUpdates = true
-        manager.showsBackgroundLocationIndicator = true
-    }
-
-    func start() {
-        manager.requestAlwaysAuthorization()
-        manager.startUpdatingLocation()
-    }
-
-    func stop() {
-        manager.stopUpdatingLocation()
+        guard let buffer else {
+            DispatchQueue.main.async { box.owner?.handleFailure("配對檔為空。") }
+            return
+        }
+        defer { idevice_data_free(buffer, length) }
+        let data = Data(bytes: buffer, count: Int(length))
+        DispatchQueue.main.async { box.owner?.handleSuccess(data) }
     }
 }
 

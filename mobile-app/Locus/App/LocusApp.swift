@@ -1,5 +1,15 @@
 import SwiftUI
 
+#if ROUTES_ONLY
+@main
+struct RoutesApp: App {
+    @StateObject private var session = SpoofSession()
+    var body: some Scene {
+        WindowGroup { RootView().environmentObject(session) }
+    }
+}
+#else
+
 @main
 struct LocusApp: App {
     @StateObject private var session = SpoofSession()
@@ -26,9 +36,6 @@ struct LocusApp: App {
             .environmentObject(session)
             .environmentObject(pairing)
             .preferredColorScheme(.light)
-            .onOpenURL { url in
-                handleIncoming(url)
-            }
             .onAppear {
                 if !setupComplete, pairing.hasPairingFile, !SetupGate.isInProgress {
                     SetupGate.markComplete()
@@ -37,17 +44,9 @@ struct LocusApp: App {
             }
         }
     }
-
-    private func handleIncoming(_ url: URL) {
-        let ext = url.pathExtension.lowercased()
-        if ["plist", "mobiledevicepairing", "mobiledevicepair"].contains(ext) {
-            try? pairing.importPairing(from: url)
-        } else if ext == "gpx" {
-            NotificationCenter.default.post(name: .locusImportGPX, object: url)
-        }
-    }
 }
 
 extension Notification.Name {
     static let locusImportGPX = Notification.Name("locusImportGPX")
 }
+#endif

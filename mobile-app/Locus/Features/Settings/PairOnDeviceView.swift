@@ -43,11 +43,7 @@ struct PairOnDeviceView: View {
                 pairing.refresh()
             }
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active, host.isBusy {
-                _ = host.pin
-            }
-        }
+        .onDisappear { if host.isBusy { host.resetToIdle() } }
     }
 
     private var scrollContent: some View {
@@ -96,9 +92,9 @@ struct PairOnDeviceView: View {
     private var steps: some View {
         VStack(alignment: .leading, spacing: 12) {
             step(1, "點選開始配對，依提示允許區域網路與定位權限。")
-            step(2, "允許通知，即可在設定畫面上方看到配對碼。")
+            step(2, "連接後請切回 GeoPort 查看配對碼，請勿分享。")
             step(3, "開啟「設定 → 隱私權與安全性 → 開發者模式」，選擇 Locus 並配對。")
-            step(4, "先輸入手機解鎖密碼；下一個提示再輸入 App 的六位數配對碼。")
+            step(4, "僅在系統設定確認解鎖，接著輸入 App 的六位數配對碼。")
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,12 +154,12 @@ struct PairOnDeviceView: View {
                 Text("請在系統設定輸入此碼")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                Text(pin)
+                Text(scenePhase == .active ? pin : "••••••")
                     .font(.system(size: 48, weight: .bold, design: .rounded))
                     .tracking(10)
                     .monospacedDigit()
                     .foregroundStyle(LocusTheme.accent)
-                    .textSelection(.enabled)
+                    .privacySensitive()
                 Text("先完成解鎖密碼確認，再於下一個提示輸入此碼。")
                     .font(.caption)
                     .foregroundStyle(.secondary)

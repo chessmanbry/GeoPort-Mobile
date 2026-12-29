@@ -1,42 +1,30 @@
-# Locus — install & first teleport
+# GeoPort Mobile 1.1.0（4）｜iPhone 安裝與驗收
 
-## 1. Sideload the IPA
+## 用 Xcode 安裝
 
-Install the latest IPA from [Releases](https://github.com/ChrisMack32/Locus/releases) (or build from source) with Feather, SideStore, AltStore, Sideloadly, or LiveContainer.
+1. 用 Mac 開啟 [Locus.xcodeproj](Locus.xcodeproj)。選 **Locus**，接上自己的測試 iPhone，解鎖、信任這部 Mac 並開啟開發者模式。最低部署版本為 iOS 18。
+2. 在 **Signing & Capabilities** 選自己的 Team，使用自動簽署。升級既有測試版時請沿用原本的 Team 與 `org.geoport.mobile.preview`，直接覆蓋安裝。刪除舊 App 會清掉本機資料。其他開發者若遇到識別碼衝突，可改為自己的唯一識別碼。
+3. 選取實體 iPhone 後按 **⌘R**。本機也可在 `mobile-app/DeveloperSettings.xcconfig` 設定 `DEVELOPMENT_TEAM = 自己的團隊代碼`，這份檔案已排除於 Git。
+4. 若只想試介面，用 **GeoPortRoutes** 搭配 iOS 模擬器或實機。這是另一個 App，資料分開存放，不會改變系統定位。
 
-Bundle ID: `com.chrismack.locus`
+## Locus 首次配對
 
-### LiveContainer
+- 既有配對若仍有效會沿用。在「設定」確認配對狀態並連接 LocalDevVPN，預設通道為 `10.7.0.1`。若剛更新 iOS，先驗證定點及停止功能。
+- 匯入時請使用自己測試機的 RPPairing plist，可在 Mac 以 idevice_pair 的 RPPairing 模式產生。從「檔案」手動選取，勿貼到聊天、剪貼簿或 Git。匯入完成後請自行保管或刪除來源副本。
+- iOS 27 也有「在這部 iPhone 上配對」入口。開始後按提示切到系統設定，切回 GeoPort 查看六位數配對碼。若逾時可重試或改匯入檔案。這個流程仍需在實機確認。
+- 常用地點、最近使用與配對檔只在本機保存。請勿依賴 iCloud 還原這些資料。
 
-File pickers often break inside LiveContainer. Do one of the following:
+## 從宿舍到電資院
 
-1. Long-press **Locus** in LiveContainer → **Settings** → enable **Fix File Picker**, then try Import again.
-2. Share / open the pairing file **into LiveContainer → Locus** (iOS share sheet).
-3. Copy the RPPairing plist contents, open Locus → **Paste RPPairing from clipboard** (setup or Settings).
+1. 選「兩點移動」，點地圖選宿舍，接著點電資院。也能在每一列按書籤，搜尋名稱、輸入「緯度, 經度」或選常用地點。要重新選點，點選該列再點地圖。
+2. 點各列的星號命名並儲存。點書籤後左滑常用地點可改名或刪除。最近使用最多保留 20 筆，可整批清除。箭頭可對調起終點。
+3. 選步行 5 km/h 或單車 15 km/h。沿道路會查詢 Apple 地圖，單車路線可用範圍依地區而定。查無路線可按「重試」或明確切換「直線」。直線可能穿越建築或河流，僅供模擬。道路起迄點與圖釘之間可能有短直線。
+4. 核對路線、距離與估計時間，再按「開始模擬移動」。預覽版請按「開始預覽」。切到背景會暫停移動，回到前景後繼續。到達後停留在終點，按「停止」結束。
+5. 實機版若停止失敗，請先恢復 LocalDevVPN，回到 App 重試停止，並在 Apple 地圖確認已恢復正常定位。勿在模擬途中直接強制關閉 App。
 
-## 2. Pairing
+## 實機驗收清單
 
-### On iOS 27 — no computer
-
-1. Open Locus → **Settings → Pair on this iPhone** → **Start pairing**.
-2. Allow **Local Network** (and Location / Notifications if asked).
-3. Leave Locus open. Go to **Settings › Privacy & Security › Developer Mode › Pair with Host**.
-4. Pick **Locus** → **Pair**.
-5. Enter your **iPhone unlock passcode** first (authorizes pairing).
-6. When the second prompt appears, type the **6-digit code** Locus shows (also sent as a notification).
-7. Done — RPPairing file is saved on-device.
-
-### On iOS 18–26
-
-1. On a computer, download [idevice_pair](https://github.com/jkcoxson/idevice_pair/releases).
-2. Plug in your iPhone, unlock, Trust.
-3. Generate an **RPPairing** file (not lockdown / SideStore `.mobiledevicepairing`).
-4. AirDrop / Share → Open in **Locus**, **Import**, or **Paste from clipboard**.
-
-## 3. LocalDevVPN
-
-Install [LocalDevVPN](https://apps.apple.com/us/app/localdevvpn/id6755608044), connect it (default tunnel IP `10.7.0.1`).
-
-## 4. Teleport
-
-On Wi‑Fi: drop a pin → **Teleport**. Then joystick / routes / GPX work; the session can continue on cellular.
+- 確認舊配對與收藏仍在，匯入無效 plist 不會覆蓋原配對。
+- 用兩個相距約 100 公尺的點選「直線」。步行約 72 秒，單車約 24 秒。分別驗證途中停止、重新開始、背景暫停與抵達。
+- 用「道路」檢查校園路線及無可用單車路線的提示。先測定點、更新定點與停止，再以 Apple 地圖確認抵達後及停止後的位置。
+- 暫時中斷通道時，確認畫面顯示連線異常，恢復後能停止。確認常用地點可跨啟動保留、重新命名及刪除。

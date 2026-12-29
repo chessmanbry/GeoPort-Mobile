@@ -1,49 +1,6 @@
 import CoreLocation
 import Foundation
-import MapKit
-import UIKit
-import UserNotifications
-
-enum TravelMode: String, CaseIterable, Identifiable {
-    case walk, run, cycle, drive
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .walk: return "Walk"
-        case .run: return "Run"
-        case .cycle: return "Cycle"
-        case .drive: return "Drive"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .walk: return "figure.walk"
-        case .run: return "figure.run"
-        case .cycle: return "bicycle"
-        case .drive: return "car.fill"
-        }
-    }
-
-    /// Base meters per second before natural variation.
-    var baseSpeed: CLLocationSpeed {
-        switch self {
-        case .walk: return 1.4
-        case .run: return 3.3
-        case .cycle: return 6.5
-        case .drive: return 13.4
-        }
-    }
-
-    var mkTransportType: MKDirectionsTransportType {
-        switch self {
-        case .walk, .run: return .walking
-        case .cycle, .drive: return .automobile
-        }
-    }
-}
+import Combine
 
 enum SpoofStatus: Equatable {
     case idle
@@ -55,10 +12,10 @@ enum SpoofStatus: Equatable {
     var label: String {
         switch self {
         case .idle: return "尚未模擬定位"
-        case .connecting: return "Starting…"
+        case .connecting: return "正在連接…"
         case .active: return "正在模擬定位"
         case .reconnecting: return "重新連接中…"
-        case .dropped: return "Interrupted"
+        case .dropped: return "連線中斷"
         }
     }
 
@@ -68,154 +25,168 @@ enum SpoofStatus: Equatable {
     }
 }
 
+/// A nil destination is a map-only rehearsal. Device builds supply both operations.
+struct LocationOutput {
+    let send: (CLLocationCoordinate2D) async throws -> Void
+    let clear: () async throws -> Void
+}
+
 @MainActor
 final class SpoofSession: ObservableObject {
-    @Published var status: SpoofStatus = .idle
-    @Published var pin: CLLocationCoordinate2D?
-    @Published var simulated: CLLocationCoordinate2D?
+    @Published private(set) var status: SpoofStatus = .idle
+    @Published private(set) var simulated: CLLocationCoordinate2D?
+    @Published private(set) var travelled = 0.0
+    @Published private(set) var arrived = false
+    @Published private(set) var isBusy = false
     @Published var travelMode: TravelMode = .walk
-    @Published var mapStyleIndex: Int = 0
     @Published var lastError: String?
-    @Published var isBusy = false
-    @Published var joystickActive = false
+    @Published private(set) var favorites: [SavedPlace] = []
+    @Published private(set) var recents: [SavedPlace] = []
+    private var unavailable: Set<PlaceStorage.List> = []
+    private let storage: PlaceStorage
+    private var playback: Task<Void, Never>?
+    private var destination: LocationOutput?
+    private var suspended = false
+    private var resumed = false
 
-    @Published var favorites: [SavedPlace] = []
-    @Published var recents: [SavedPlace] = []
-
-    private var resendTimer: Timer?
-    private var healthTimer: Timer?
-    private var joystickTimer: Timer?
-    private var routeTask: Task<Void, Never>?
-    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
-    private var joystickVector: CGVector = .zero
-    private let locationKeeper = BackgroundKeepAlive()
-
-    private let favoritesKey = "locus.favorites"
-    private let recentsKey = "locus.recents"
-
-    init() {
-        favorites = SavedPlace.load(key: favoritesKey)
-        recents = SavedPlace.load(key: recentsKey)
-    }
-
-    var isSpoofing: Bool {
-        if case .active = status { return true }
-        if case .reconnecting = status { return true }
-        return false
-    }
-
-    func teleport(to coordinate: CLLocationCoordinate2D, pairing: PairingStore) {
-        guard pairing.hasPairingFile else {
-            lastError = "Import an RPPairing file in Settings first."
-            return
+    init(storage: PlaceStorage = PlaceStorage()) {
+        self.storage = storage
+        do { favorites = try storage.read(.favorites) }
+        catch {
+            unavailable.insert(.favorites)
+            lastError = "無法讀取常用地點。請解鎖後重新開啟。"
         }
-        pin = coordinate
-        apply(coordinate, pairing: pairing, markRecent: true)
-    }
-
-    func stop(pairing: PairingStore) {
-        routeTask?.cancel()
-        routeTask = nil
-        stopJoystick()
-        stopResend()
-        stopHealth()
-        isBusy = true
-        let result = LocationEngine.clear()
-        isBusy = false
-        switch result {
-        case .success:
-            simulated = nil
-            status = .idle
-            endBackground()
-            // Keep location updates running so the map puck / locate button
-            // can return to the real GPS fix (not the leftover pin).
-            locationKeeper.start()
-        case .failure(let error):
-            lastError = error.localizedDescription
-            status = .dropped(error.localizedDescription)
-            postDropNotification(error.localizedDescription)
+        do { recents = try storage.read(.recents) }
+        catch {
+            unavailable.insert(.recents)
+            lastError = "無法讀取最近使用的地點。"
         }
     }
 
-    /// Best-known real device coordinate (not the teleport pin).
-    var realCoordinate: CLLocationCoordinate2D? {
-        locationKeeper.lastKnownCoordinate
+    var isSpoofing: Bool { status != .idle }
+
+    func setBackground(_ value: Bool) {
+        if suspended && !value { resumed = true }
+        suspended = value
     }
 
-    /// Start lightweight GPS updates for the map puck / locate button.
-    func startLocationUpdates() {
-        locationKeeper.start()
-    }
-
-    func startJoystick(pairing: PairingStore) {
-        guard pairing.hasPairingFile else {
-            lastError = "Import an RPPairing file in Settings first."
-            return
-        }
-        let start = simulated ?? pin ?? locationKeeper.lastKnownCoordinate
-        guard let start else {
-            lastError = "Drop a pin or teleport somewhere before using the joystick."
-            return
-        }
-        if simulated == nil {
-            apply(start, pairing: pairing, markRecent: false)
-        }
-        joystickActive = true
-        joystickTimer?.invalidate()
-        joystickTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.tickJoystick(pairing: pairing)
-            }
-        }
-    }
-
-    func updateJoystick(vector: CGVector) {
-        joystickVector = vector
-    }
-
-    func stopJoystick() {
-        joystickActive = false
-        joystickVector = .zero
-        joystickTimer?.invalidate()
-        joystickTimer = nil
-    }
-
-    func followRoute(_ coordinates: [CLLocationCoordinate2D], pairing: PairingStore) {
-        guard pairing.hasPairingFile, coordinates.count >= 2 else { return }
-        routeTask?.cancel()
-        stopJoystick()
-        let mode = travelMode
-        routeTask = Task { [weak self] in
+    func start(at start: SavedPlace, plan: RoutePlan?, end: SavedPlace?, output: LocationOutput?) {
+        guard !isSpoofing, !isBusy, CLLocationCoordinate2DIsValid(start.coordinate) else { return }
+        #if !ROUTES_ONLY
+        guard output != nil else { lastError = "請先在設定匯入配對檔。"; return }
+        #endif
+        resumed = false
+        destination = output
+        status = .connecting
+        travelled = 0
+        arrived = false
+        lastError = nil
+        let speed = travelMode.baseSpeed
+        playback = Task { [weak self] in
             guard let self else { return }
-            var previous = coordinates[0]
-            await MainActor.run {
-                self.apply(previous, pairing: pairing, markRecent: true)
-            }
-            for next in coordinates.dropFirst() {
-                if Task.isCancelled { break }
-                let distance = CLLocation(latitude: previous.latitude, longitude: previous.longitude)
-                    .distance(from: CLLocation(latitude: next.latitude, longitude: next.longitude))
-                var speed = mode.baseSpeed * Double.random(in: 0.88...1.12)
-                speed = max(0.8, speed)
-                let stepMeters: CLLocationDistance = min(12, max(4, speed * 0.5))
-                let steps = max(1, Int(ceil(distance / stepMeters)))
-                for i in 1...steps {
-                    if Task.isCancelled { break }
-                    let t = Double(i) / Double(steps)
-                    let coord = CLLocationCoordinate2D(
-                        latitude: previous.latitude + (next.latitude - previous.latitude) * t,
-                        longitude: previous.longitude + (next.longitude - previous.longitude) * t
-                    )
-                    let delay = stepMeters / speed
-                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                    await MainActor.run {
-                        self.apply(coord, pairing: pairing, markRecent: false)
+            do {
+                try await send(start.coordinate)
+                pushNamedRecent(name: start.label, coordinate: start.coordinate)
+                if let plan {
+                    let clock = ContinuousClock()
+                    var last = clock.now
+                    while travelled < plan.length {
+                        try await Task.sleep(for: .seconds(min(1, (plan.length - travelled) / speed)))
+                        try Task.checkCancellation()
+                        let now = clock.now
+                        let elapsed = (now - last).components
+                        last = now
+                        if suspended || resumed { resumed = false; continue }
+                        // A suspended app must not jump minutes ahead on its next fix.
+                        let seconds = min(2, Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+                        let distance = min(plan.length, travelled + speed * seconds)
+                        try await send(plan.position(at: distance))
+                        travelled = distance
                     }
+                    arrived = true
+                    if let end { pushNamedRecent(name: end.label, coordinate: end.coordinate) }
                 }
-                previous = next
+                // Hold the last fix until Stop. No background services or preview keep-alive.
+                while output != nil {
+                    try await Task.sleep(for: .seconds(8))
+                    if !suspended, !isBusy, let current = simulated { try await send(current) }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                lastError = error.localizedDescription
+                status = simulated == nil ? .idle : .dropped("連線中斷，請重試停止")
             }
         }
     }
+
+    private func send(_ coordinate: CLLocationCoordinate2D) async throws {
+        try Task.checkCancellation()
+        try await destination?.send(coordinate)
+        try Task.checkCancellation()
+        simulated = coordinate
+        status = .active
+    }
+
+    func updatePoint(_ place: SavedPlace) {
+        guard status == .active, !isBusy, CLLocationCoordinate2DIsValid(place.coordinate) else { return }
+        isBusy = true
+        Task {
+            defer { isBusy = false }
+            do {
+                try await send(place.coordinate)
+                pushNamedRecent(name: place.label, coordinate: place.coordinate)
+            } catch {
+                playback?.cancel()
+                status = .dropped("連線中斷，請重試停止")
+                lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func stop() {
+        guard isSpoofing, !isBusy else { return }
+        #if !ROUTES_ONLY
+        stopJoystick()
+        #endif
+        isBusy = true
+        let pending = playback
+        playback = nil
+        pending?.cancel()
+        Task {
+            // Wait for an in-flight native call before clearing. No late fix after Stop.
+            await pending?.value
+            defer { isBusy = false }
+            do {
+                try await destination?.clear()
+                destination = nil
+                simulated = nil
+                travelled = 0
+                arrived = false
+                status = .idle
+            } catch {
+                lastError = error.localizedDescription
+                status = .dropped("尚未清除，請重試停止")
+            }
+        }
+    }
+
+    private func save(_ places: [SavedPlace], to list: PlaceStorage.List) {
+        guard !unavailable.contains(list) else {
+            lastError = "原有資料無法讀取，已保留原檔。請解鎖後重新開啟。"
+            return
+        }
+        do {
+            try storage.write(places, to: list)
+            switch list {
+            case .favorites: favorites = places
+            case .recents: recents = places
+            }
+        } catch {
+            lastError = "未能儲存地點。請解鎖手機並檢查可用空間。"
+        }
+    }
+
+    func clearRecents() { save([], to: .recents) }
 
     func addFavorite(name: String, coordinate: CLLocationCoordinate2D) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -230,27 +201,24 @@ final class SpoofSession: ObservableObject {
            !Self.isGenericFavoriteName(existing.name) {
             return
         }
-        favorites.removeAll { $0.id == place.id }
-        favorites.insert(place, at: 0)
-        SavedPlace.save(favorites, key: favoritesKey)
+        save([place] + favorites.filter { $0.id != place.id }, to: .favorites)
     }
 
     func renameFavorite(_ place: SavedPlace, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let index = favorites.firstIndex(where: { $0.id == place.id }) else { return }
-        favorites[index].name = trimmed
-        SavedPlace.save(favorites, key: favoritesKey)
+        var updated = favorites
+        updated[index].name = trimmed
+        save(updated, to: .favorites)
     }
 
     func removeFavorite(_ place: SavedPlace) {
-        favorites.removeAll { $0.id == place.id }
-        SavedPlace.save(favorites, key: favoritesKey)
+        save(favorites.filter { $0.id != place.id }, to: .favorites)
     }
 
     func removeRecent(_ place: SavedPlace) {
-        recents.removeAll { $0.id == place.id }
-        SavedPlace.save(recents, key: recentsKey)
+        save(recents.filter { $0.id != place.id }, to: .recents)
     }
 
     /// Best display name for starring the current pin (search title, matching recent, etc.).
@@ -287,40 +255,69 @@ final class SpoofSession: ObservableObject {
         return false
     }
 
-    private func apply(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore, markRecent: Bool) {
-        if status == .idle || status.isDropped {
-            status = .connecting
-        }
-        isBusy = true
-        let result = LocationEngine.set(
+    func pushNamedRecent(name: String, coordinate: CLLocationCoordinate2D) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let place = SavedPlace(
+            name: trimmed.isEmpty ? Self.coordinateLabel(coordinate) : trimmed,
             latitude: coordinate.latitude,
-            longitude: coordinate.longitude,
-            pairingPath: pairing.pairingPath,
-            deviceIP: TunnelConfig.targetIP
+            longitude: coordinate.longitude
         )
-        isBusy = false
-        switch result {
-        case .success:
-            simulated = coordinate
-            pin = coordinate
-            status = .active
-            lastError = nil
-            beginBackground()
-            locationKeeper.start()
-            startResend(pairing: pairing)
-            startHealth(pairing: pairing)
-            if markRecent {
-                pushRecent(coordinate)
-            }
-        case .failure(let error):
-            lastError = error.localizedDescription
-            if simulated != nil {
-                status = .dropped(error.localizedDescription)
-                postDropNotification(error.localizedDescription)
-            } else {
-                status = .idle
+        let updated = [place] + recents.filter { $0.id != place.id }
+        save(Array(updated.prefix(20)), to: .recents)
+    }
+
+    #if !ROUTES_ONLY
+    // Compatibility for the original map and joystick.
+    @Published var pin: CLLocationCoordinate2D?
+    @Published var mapStyleIndex = 0
+    @Published var joystickActive = false
+    private var joystickTimer: Timer?
+    private var joystickVector: CGVector = .zero
+
+    func followRoute(_ coordinates: [CLLocationCoordinate2D], pairing: PairingStore) {
+        guard let plan = RoutePlan(coordinates), let first = coordinates.first else { return }
+        start(at: SavedPlace(name: "", latitude: first.latitude, longitude: first.longitude),
+              plan: plan, end: nil, output: pairing.output)
+    }
+
+    func teleport(to coordinate: CLLocationCoordinate2D, pairing: PairingStore) {
+        start(at: SavedPlace(name: "", latitude: coordinate.latitude, longitude: coordinate.longitude),
+              plan: nil, end: nil, output: pairing.output)
+    }
+
+    func stop(pairing: PairingStore) { stop() }
+
+    func startJoystick(pairing: PairingStore) {
+        guard pairing.hasPairingFile else {
+            lastError = "請先匯入配對檔。"
+            return
+        }
+        let start = simulated ?? pin
+        guard let start else {
+            lastError = "請先選擇位置。"
+            return
+        }
+        if simulated == nil {
+            teleport(to: start, pairing: pairing)
+        }
+        joystickActive = true
+        joystickTimer?.invalidate()
+        joystickTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.tickJoystick(pairing: pairing)
             }
         }
+    }
+
+    func updateJoystick(vector: CGVector) {
+        joystickVector = vector
+    }
+
+    func stopJoystick() {
+        joystickActive = false
+        joystickVector = .zero
+        joystickTimer?.invalidate()
+        joystickTimer = nil
     }
 
     private func tickJoystick(pairing: PairingStore) {
@@ -333,93 +330,12 @@ final class SpoofSession: ObservableObject {
         let dt = 0.25
         let meters = speed * dt
         let next = offset(coordinate: current, eastMeters: nx * meters, northMeters: ny * meters)
-        apply(next, pairing: pairing, markRecent: false)
-    }
-
-    private func startResend(pairing: PairingStore) {
-        resendTimer?.invalidate()
-        resendTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let sim = self.simulated else { return }
-                _ = LocationEngine.set(
-                    latitude: sim.latitude,
-                    longitude: sim.longitude,
-                    pairingPath: pairing.pairingPath,
-                    deviceIP: TunnelConfig.targetIP
-                )
-            }
+        guard !isBusy else { return }
+        isBusy = true
+        Task {
+            defer { isBusy = false }
+            do { try await send(next) } catch { lastError = error.localizedDescription }
         }
-    }
-
-    private func stopResend() {
-        resendTimer?.invalidate()
-        resendTimer = nil
-    }
-
-    private func startHealth(pairing: PairingStore) {
-        healthTimer?.invalidate()
-        healthTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let sim = self.simulated else { return }
-                if case .dropped = self.status {
-                    self.status = .reconnecting
-                    self.apply(sim, pairing: pairing, markRecent: false)
-                } else if !LocationEngine.isSessionActive, self.isSpoofing {
-                    self.status = .reconnecting
-                    self.apply(sim, pairing: pairing, markRecent: false)
-                }
-            }
-        }
-    }
-
-    private func stopHealth() {
-        healthTimer?.invalidate()
-        healthTimer = nil
-    }
-
-    private func pushRecent(_ coordinate: CLLocationCoordinate2D) {
-        pushNamedRecent(
-            name: Self.coordinateLabel(coordinate),
-            coordinate: coordinate
-        )
-    }
-
-    func pushNamedRecent(name: String, coordinate: CLLocationCoordinate2D) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let place = SavedPlace(
-            name: trimmed.isEmpty ? Self.coordinateLabel(coordinate) : trimmed,
-            latitude: coordinate.latitude,
-            longitude: coordinate.longitude
-        )
-        recents.removeAll {
-            abs($0.latitude - place.latitude) < 0.00015 && abs($0.longitude - place.longitude) < 0.00015
-        }
-        recents.insert(place, at: 0)
-        if recents.count > 20 { recents = Array(recents.prefix(20)) }
-        SavedPlace.save(recents, key: recentsKey)
-    }
-
-    private func beginBackground() {
-        guard backgroundTask == .invalid else { return }
-        backgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
-            self?.endBackground()
-        }
-    }
-
-    private func endBackground() {
-        guard backgroundTask != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(backgroundTask)
-        backgroundTask = .invalid
-    }
-
-    private func postDropNotification(_ message: String) {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        let content = UNMutableNotificationContent()
-        content.title = "Locus spoof dropped"
-        content.body = message
-        content.sound = .default
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
     }
 
     private func offset(coordinate: CLLocationCoordinate2D, eastMeters: Double, northMeters: Double) -> CLLocationCoordinate2D {
@@ -428,4 +344,5 @@ final class SpoofSession: ObservableObject {
         let dLon = eastMeters / (earth * cos(coordinate.latitude * .pi / 180)) * (180 / .pi)
         return CLLocationCoordinate2D(latitude: coordinate.latitude + dLat, longitude: coordinate.longitude + dLon)
     }
+    #endif
 }

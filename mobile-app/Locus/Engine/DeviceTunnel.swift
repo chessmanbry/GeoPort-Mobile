@@ -1,18 +1,27 @@
 import Foundation
 
 enum TunnelConfig {
-    /// LocalDevVPN / SideStore-style loopback tunnel endpoint.
     static let defaultIP = "10.7.0.1"
-    static let defaultsKey = "locus.targetDeviceIP"
+    private static let defaultsKey = "locus.targetDeviceIP"
 
-    static var targetIP: String {
-        let stored = UserDefaults.standard.string(forKey: defaultsKey)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let stored, !stored.isEmpty else { return defaultIP }
-        return stored
+    static func isPrivateAddress(_ value: String) -> Bool {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        let octets = parts.compactMap { UInt8($0) }
+        guard octets.count == 4, octets.map(String.init).joined(separator: ".") == value else { return false }
+        return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1]))
+            || (octets[0] == 192 && octets[1] == 168)
     }
 
-    static func setTargetIP(_ value: String) {
+    static var targetIP: String {
+        guard let value = UserDefaults.standard.string(forKey: defaultsKey),
+              isPrivateAddress(value) else { return defaultIP }
+        return value
+    }
+
+    static func setTargetIP(_ value: String) -> Bool {
+        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isPrivateAddress(value) else { return false }
         UserDefaults.standard.set(value, forKey: defaultsKey)
+        return true
     }
 }

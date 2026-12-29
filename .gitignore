@@ -5,3 +5,11 @@ dist/
 *.mobileprovision
 *.p12
 *pairing*.plist
+*.mobiledevicepairing
+*.mobiledevicepair
+*.p8
+*.key
+*.pem
+*.pfx
+*.xcarchive/
+DeveloperSettings.xcconfig

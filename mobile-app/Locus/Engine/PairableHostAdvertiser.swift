@@ -9,7 +9,6 @@ import Network
 final class PairableHostAdvertiser {
     private var listener: NWListener?
     private var activeRelay: RelayPipe?
-    private(set) var publishedPort: UInt16 = 0
     private var rustLoopbackPort: UInt16 = 0
 
     func publish(
@@ -46,30 +45,14 @@ final class PairableHostAdvertiser {
                 txtRecord: txt
             )
 
-            listener.stateUpdateHandler = { [weak self] state in
-                switch state {
-                case .ready:
-                    let p = listener.port?.rawValue ?? 0
-                    self?.publishedPort = p
-                    NSLog("[Locus] NWListener ready on port %u (relay → 127.0.0.1:%u)", p, port)
-                case .failed(let error):
-                    NSLog("[Locus] NWListener failed: %@", String(describing: error))
-                case .cancelled:
-                    NSLog("[Locus] NWListener cancelled")
-                default:
-                    break
+            listener.newConnectionHandler = { [weak self, weak listener] connection in
+                guard let self, let listener, self.listener === listener else {
+                    connection.cancel()
+                    return
                 }
+                self.relay(connection)
             }
-
-            listener.newConnectionHandler = { [weak self] connection in
-                NSLog(
-                    "[Locus] NWListener accepted %@",
-                    String(describing: connection.endpoint)
-                )
-                self?.relay(connection)
-            }
-
-            listener.start(queue: .global(qos: .userInitiated))
+            listener.start(queue: .main)
             self.listener = listener
             NSLog("[Locus] NWListener starting; will relay → 127.0.0.1:%u", port)
         } catch {

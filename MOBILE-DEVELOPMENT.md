@@ -30,7 +30,7 @@ Windows 使用 `gradlew.bat :app:assembleDebug :app:lintDebug`。
 
 ## iOS
 
-1. 在 Mac 安裝並開啟完整的 Xcode，完成初始設定。此版本以 Xcode 27.0 和 iOS 27 SDK 建置。
+1. 在 Mac 安裝並開啟完整的 Xcode，完成初始設定。iOS 1.1.0 使用 Xcode 27.3 建置。
 2. 開啟 `mobile-app/Locus.xcodeproj`，選擇 `Locus` target。到 **Signing & Capabilities** 選擇自己的 Apple 開發團隊。Bundle ID 衝突時，改為你的唯一 ID。
 3. 接上已啟用「開發者模式」的 iPhone，選實機並按 Run。專案附的定位通訊庫是 arm64 iOS 實機版。
 4. 初次使用依 [iOS 配對說明](mobile-app/SETUP.md) 設定開發者配對與 LocalDevVPN。iOS 18–26 的既有流程需要自行產生及匯入 RPPairing 檔，iOS 27 的手機配對入口沿用上游實作。
@@ -38,16 +38,9 @@ Windows 使用 `gradlew.bat :app:assembleDebug :app:lintDebug`。
 
 用 VS Code 建置會產出 `mobile-app/outputs/GeoPort-Mobile-unsigned.ipa`，安裝到 iPhone 前需要簽署。Xcode 可在完成簽署設定後直接安裝實機。 [Apple 實機建置說明](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
 
-iOS 原型保留原有的 MapKit 地圖、全球搜尋、座標、收藏與最近選點。這次手機版聚焦定點模擬與停止恢復，桌面版的 GPX 路線播放未移植到兩端的主要操作介面。iOS 授權、來源及附帶的預編譯通訊庫資訊見 [iOS 原型紀錄](mobile-app/MOBILE-README.md)；其中包含較早的建置歷史。
+實機測試選 **Locus**。純地圖演練選 **GeoPortRoutes**，此版本也可在模擬器執行。兩者都支援兩點選擇、步行與單車速度、常用地點與最近使用。[安裝與驗收](mobile-app/SETUP.md) · [隱私與建置說明](mobile-app/MOBILE-README.md)
 
 ## 驗證狀態
 
 - Android 16 模擬器已驗證從系統設定授權、地圖選點、設定及更新模擬座標、切換到其他 App 後接收定位、從通知停止、收到正常定位，以及強制關閉後重新開啟並清除。Android 靜態檢查通過。
-- iOS 已完成 arm64 Release 未簽署建置。Apple 帳號簽署、真機配對和定位測試仍需在實體 iPhone 上進行。
-- 原有桌面 USB 版的六項自動測試通過。
-
-## 開發方式
-
-目前用同一個 VS Code 工作區維護兩份原生專案。先用各平台的開發工具完成實機驗證，這樣能直接除錯定位、配對及簽署。若後續兩邊經常要同步修改地圖、搜尋、收藏或路線介面，可以用 Flutter 共用這些畫面及資料格式，再透過平台介面呼叫 Swift 和 Android 的原生定位引擎。 [Flutter 平台介面](https://docs.flutter.dev/platform-integration/platform-channels)
-
-如需啟動原有桌面 USB 版，可另建 Python 虛擬環境，安裝 `requirements-ios26.txt`，再執行 `python src/main.py --no-browser --port 54321`。詳細操作見 [桌面 USB 說明](IOS26-TESTING.md)。
+- iOS 1.1.0 已驗證 Locus 實機架構 Debug 建置、GeoPortRoutes Release 建置、模擬器啟動及離線核心測試。新版本的系統定位與配對仍待實機驗收。

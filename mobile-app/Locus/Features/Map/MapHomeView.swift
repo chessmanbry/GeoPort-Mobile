@@ -116,9 +116,6 @@ struct MapHomeView: View {
 
             topChrome
         }
-        .onAppear {
-            session.startLocationUpdates()
-        }
         .onChange(of: session.pin?.latitude) { _, newValue in
             if newValue == nil { pinSelected = false }
         }
@@ -141,7 +138,7 @@ struct MapHomeView: View {
                 onImportGPX: { showGPXImporter = true },
                 onExportGPX: exportGPX,
                 onUseDrawn: {
-                    routeCoords = RouteBuilder.sample(coordinates: drawnPath, every: 10)
+                    routeCoords = drawnPath
                     drawnPath.removeAll()
                     drawMode = false
                 }
@@ -303,7 +300,7 @@ struct MapHomeView: View {
                     latitudinalMeters: meters,
                     longitudinalMeters: meters
                 ))
-            } else if let real = session.realCoordinate {
+            } else if let real = session.pin {
                 position = .region(MKCoordinateRegion(
                     center: real,
                     latitudinalMeters: meters,
@@ -390,7 +387,7 @@ struct MapHomeView: View {
     private func importGPX(_ url: URL) {
         do {
             let coords = try GPXCodec.parse(url)
-            routeCoords = RouteBuilder.sample(coordinates: coords, every: 10)
+            routeCoords = coords
             if let first = coords.first {
                 session.pin = first
                 position = .region(MKCoordinateRegion(center: first, latitudinalMeters: 2000, longitudinalMeters: 2000))

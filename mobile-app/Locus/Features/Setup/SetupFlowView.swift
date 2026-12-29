@@ -96,7 +96,7 @@ struct SetupFlowView: View {
             )
             .ignoresSafeArea()
         }
-        .alert("Locus", isPresented: Binding(
+        .alert("GeoPort", isPresented: Binding(
             get: { session.lastError != nil },
             set: { if !$0 { session.lastError = nil } }
         )) {
@@ -182,7 +182,7 @@ struct SetupFlowView: View {
                     .scaleEffect(appear ? 1 : 0.85)
 
                 VStack(spacing: 10) {
-                    Text("Locus")
+                    Text("GeoPort")
                         .font(.system(size: 48, weight: .bold, design: .rounded))
                         .tracking(-0.5)
 
@@ -238,6 +238,8 @@ struct SetupFlowView: View {
                     withAnimation { step = .vpn }
                 }
                 .environmentObject(pairing)
+                Button("改用配對檔匯入") { showImporter = true }
+                    .padding(.bottom, 12)
             } else {
                 importPairingCard
                     .padding(.horizontal, 24)
@@ -246,23 +248,6 @@ struct SetupFlowView: View {
                     primaryButton("匯入配對檔") {
                         showImporter = true
                     }
-                    Button {
-                        do {
-                            try pairing.importPairingFromClipboard()
-                            withAnimation { step = .vpn }
-                        } catch {
-                            session.lastError = error.localizedDescription
-                        }
-                    } label: {
-                        Text("從剪貼簿貼上")
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .locusGlass(.interactive, in: Capsule())
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 28)
@@ -273,8 +258,8 @@ struct SetupFlowView: View {
     private var importPairingCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             stepRow(1, "在 Mac 執行 idevice_pair，產生 RPPairing 配對檔。")
-            stepRow(2, "透過 AirDrop 或分享匯入 GeoPort，或複製 plist 文字。")
-            stepRow(3, "點選匯入。若檔案選擇器無法使用，可改從剪貼簿貼上。")
+            stepRow(2, "將配對檔存入這部 iPhone 的「檔案」，請勿分享。")
+            stepRow(3, "點選匯入並選取檔案，成功後請移除多餘的副本。")
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)

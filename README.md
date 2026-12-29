@@ -1,3 +1,5 @@
+**iOS 1.1.0** 支援兩點移動、步行與單車速度、常用地點。[iPhone 安裝與操作](mobile-app/SETUP.md) · [隱私與上架準備](mobile-app/MOBILE-README.md)
+
 手機版請從 [GeoPort Mobile 開發與安裝](MOBILE-DEVELOPMENT.md) 開始，並用 VS Code 開啟 `GeoPort.code-workspace`。
 
 > **Local iOS 26 USB adaptation:** `src/main.py` now runs the baseline USB app using pymobiledevice3 11.30.0. See [setup and test steps](IOS26-TESTING.md). Original entry point: `src/legacy_main.py`. Upstream features described below are not all included in this baseline.

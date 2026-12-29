@@ -15,14 +15,14 @@ enum LocationEngineError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidCoordinates: return "經緯度超出有效範圍。"
-        case .invalidIP: return "Tunnel IP is invalid. Check Settings → Tunnel IP (usually 10.7.0.1)."
-        case .pairingRead: return "Could not read the RPPairing file. Generate one with idevice_pair in RPPairing mode."
-        case .tunnelCreate: return "Could not open the developer tunnel. Is LocalDevVPN connected on Wi‑Fi?"
-        case .remoteServer: return "Connected to the tunnel but RemoteXPC handshake failed."
-        case .simulationCreate: return "Could not open Apple’s location simulation service."
-        case .locationSet: return "Failed to set simulated coordinates."
-        case .locationClear: return "Failed to clear simulated location."
-        case .notActive: return "No active simulation session."
+        case .invalidIP: return "請在設定確認通道 IP，預設為 10.7.0.1。"
+        case .pairingRead: return "配對檔讀取失敗，請解鎖或重新匯入。"
+        case .tunnelCreate: return "無法開啟開發者通道，請確認 LocalDevVPN 已連接。"
+        case .remoteServer: return "開發者通道無法連線，請確認開發者模式與配對資料。"
+        case .simulationCreate: return "無法開啟定位模擬服務。"
+        case .locationSet: return "無法更新位置，請確認通道。"
+        case .locationClear: return "尚未清除定位。請恢復通道後再按停止，並在地圖確認。"
+        case .notActive: return "沒有執行中的模擬。"
         }
     }
 
@@ -58,7 +58,7 @@ enum LocationEngine {
     private static let locationSet: Int32 = 11
     private static let locationClear: Int32 = 12
 
-    static var isSessionActive: Bool { locationSimulation != nil }
+    private static var needsClear = false
 
     static func set(latitude: Double, longitude: Double, pairingPath: String, deviceIP: String) -> Result<Void, LocationEngineError> {
         guard latitude.isFinite, longitude.isFinite,
@@ -68,15 +68,22 @@ enum LocationEngine {
         var result: Result<Void, LocationEngineError> = .failure(.locationSet)
         queue.sync {
             let code = setLocked(latitude: latitude, longitude: longitude, pairingPath: pairingPath, deviceIP: deviceIP)
+            if code == ok { needsClear = true }
             result = code == ok ? .success(()) : .failure(.from(code: code))
         }
         return result
     }
 
-    static func clear() -> Result<Void, LocationEngineError> {
+    static func clear(pairingPath: String, deviceIP: String) -> Result<Void, LocationEngineError> {
         var result: Result<Void, LocationEngineError> = .failure(.notActive)
         queue.sync {
+            guard needsClear else { result = .success(()); return }
+            if locationSimulation == nil {
+                let code = connectLocked(pairingPath: pairingPath, deviceIP: deviceIP)
+                guard code == ok else { result = .failure(.from(code: code)); return }
+            }
             let code = clearLocked()
+            if code == ok { needsClear = false }
             result = code == ok ? .success(()) : .failure(.from(code: code))
         }
         return result
@@ -111,6 +118,18 @@ enum LocationEngine {
             }
         }
 
+        let code = connectLocked(pairingPath: pairingPath, deviceIP: deviceIP)
+        guard code == ok else { return code }
+        if let setError = location_simulation_set(locationSimulation, latitude, longitude) {
+            idevice_error_free(setError)
+            cleanup()
+            return locationSet
+        }
+        return ok
+    }
+
+    private static func connectLocked(pairingPath: String, deviceIP: String) -> Int32 {
+        guard TunnelConfig.isPrivateAddress(deviceIP) else { return invalidIP }
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = in_port_t(49152).bigEndian
@@ -159,11 +178,6 @@ enum LocationEngine {
         // location_simulation_new consumes/owns remote server lifecycle alongside handle
         remoteServer = nil
 
-        if let setError = location_simulation_set(locationSimulation, latitude, longitude) {
-            idevice_error_free(setError)
-            cleanup()
-            return locationSet
-        }
         return ok
     }
 
@@ -172,6 +186,7 @@ enum LocationEngine {
         let err = location_simulation_clear(locationSimulation)
         if let err {
             idevice_error_free(err)
+            cleanup()
             return locationClear
         }
         cleanup()

@@ -1,82 +1,87 @@
 import Foundation
 import UniformTypeIdentifiers
-import UIKit
+import Combine
+import idevice
 
 @MainActor
 final class PairingStore: ObservableObject {
     @Published private(set) var hasPairingFile = false
     @Published var lastError: String?
+    static let supportedTypes: [UTType] = [.data, .propertyList, .xml]
+    private static let limit = 64 * 1024
+    private let directory = URL.applicationSupportDirectory.appending(path: "Pairing", directoryHint: .isDirectory)
+    private var pairingURL: URL { directory.appending(path: "rp_pairing_file.plist") }
 
-    static let fileName = "rp_pairing_file.plist"
-    static let supportedTypes: [UTType] = {
-        var types: [UTType] = [
-            .item,          // anything — sideloaded plists often lack a proper UTI
-            .data,
-            .propertyList,
-            .xml,
-        ]
-        for ext in ["plist", "mobiledevicepairing", "mobiledevicepair"] {
-            if let t = UTType(filenameExtension: ext) {
-                types.append(t)
-            }
-        }
-        if let custom = UTType("com.chrismack.locus.rppairing") {
-            types.append(custom)
-        }
-        return types
-    }()
-
-    private var directoryURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Pairing", isDirectory: true)
-    }
-
-    var pairingURL: URL {
-        directoryURL.appendingPathComponent(Self.fileName)
-    }
-
-    var pairingPath: String { pairingURL.path }
-
-    init() {
-        refresh()
-    }
+    init() { refresh() }
 
     func refresh() {
-        try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        hasPairingFile = FileManager.default.fileExists(atPath: pairingURL.path)
+        hasPairingFile = false
+        guard FileManager.default.fileExists(atPath: pairingURL.path) else { return }
+        do {
+            try protectDirectory()
+            try FileManager.default.setAttributes([
+                .protectionKey: FileProtectionType.complete, .posixPermissions: 0o600
+            ], ofItemAtPath: pairingURL.path)
+            try validate(read(pairingURL))
+            hasPairingFile = true
+            lastError = nil
+        } catch { lastError = "無法讀取配對資料，請解鎖手機或重新匯入。" }
+    }
+
+    private func protectDirectory() throws {
+        var folder = directory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try folder.setResourceValues(flags)
+        try FileManager.default.setAttributes([
+            .protectionKey: FileProtectionType.complete, .posixPermissions: 0o700
+        ], ofItemAtPath: folder.path)
+    }
+
+    private func read(_ url: URL) throws -> Data {
+        guard url.isFileURL else { throw PairingImportError() }
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+              let size = info.fileSize, (1...Self.limit).contains(size) else { throw PairingImportError() }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        guard let data = try file.read(upToCount: Self.limit + 1), data.count == size else {
+            throw PairingImportError()
+        }
+        return data
+    }
+
+    private func validate(_ data: Data) throws {
+        guard (1...Self.limit).contains(data.count),
+              let object = try? PropertyListSerialization.propertyList(from: data, format: nil),
+              object is [String: Any] else { throw PairingImportError() }
+        // Require the same RPPairing schema that the device transport will consume.
+        var handle: OpaquePointer?
+        let error = data.withUnsafeBytes { bytes in
+            rp_pairing_file_from_bytes(bytes.bindMemory(to: UInt8.self).baseAddress, UInt(bytes.count), &handle)
+        }
+        if let error {
+            idevice_error_free(error)
+            throw PairingImportError()
+        }
+        guard let handle else { throw PairingImportError() }
+        rp_pairing_file_free(handle)
     }
 
     func importPairing(from sourceURL: URL) throws {
         let accessing = sourceURL.startAccessingSecurityScopedResource()
         defer { if accessing { sourceURL.stopAccessingSecurityScopedResource() } }
-
-        let data = try Data(contentsOf: sourceURL)
-        try installPairingData(data)
+        try installPairingData(read(sourceURL))
     }
 
-    /// LiveContainer / broken pickers: copy the plist text (or file) then paste here.
-    func importPairingFromClipboard() throws {
-        let board = UIPasteboard.general
-
-        if let url = board.url ?? board.urls?.first {
-            if url.isFileURL {
-                try importPairing(from: url)
-                return
-            }
-        }
-
-        let candidates: [Data?] = [
-            board.data(forPasteboardType: "com.apple.property-list"),
-            board.data(forPasteboardType: UTType.propertyList.identifier),
-            board.data(forPasteboardType: UTType.xml.identifier),
-            board.data(forPasteboardType: UTType.data.identifier),
-            board.string?.data(using: .utf8),
-        ]
-
-        guard let data = candidates.compactMap({ $0 }).first(where: { !$0.isEmpty }) else {
-            throw PairingImportError.emptyClipboard
-        }
-        try installPairingData(data)
+    func installPairingData(_ data: Data) throws {
+        try validate(data)
+        try protectDirectory()
+        try data.write(to: pairingURL, options: [.atomic, .completeFileProtection])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: pairingURL.path)
+        hasPairingFile = true
+        lastError = nil
     }
 
     func removePairing() throws {
@@ -86,42 +91,22 @@ final class PairingStore: ObservableObject {
         hasPairingFile = false
     }
 
-    private func installPairingData(_ data: Data) throws {
-        guard looksLikePairingPlist(data) else {
-            throw PairingImportError.invalidContents
-        }
-
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        if FileManager.default.fileExists(atPath: pairingURL.path) {
-            try FileManager.default.removeItem(at: pairingURL)
-        }
-        try data.write(to: pairingURL, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: pairingURL.path)
-        hasPairingFile = true
-        lastError = nil
-    }
-
-    private func looksLikePairingPlist(_ data: Data) -> Bool {
-        if let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
-            return obj is [AnyHashable: Any] || obj is [Any]
-        }
-        // XML plist often starts with these markers when copied as text.
-        guard let text = String(data: data, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
-        return text.hasPrefix("<?xml") || text.hasPrefix("bplist") || text.contains("<plist")
+    var output: LocationOutput? {
+        guard hasPairingFile else { return nil }
+        let path = pairingURL.path, ip = TunnelConfig.targetIP
+        return LocationOutput(send: { point in
+            try await Task.detached(priority: .userInitiated) {
+                try LocationEngine.set(latitude: point.latitude, longitude: point.longitude,
+                                       pairingPath: path, deviceIP: ip).get()
+            }.value
+        }, clear: {
+            try await Task.detached(priority: .userInitiated) {
+                try LocationEngine.clear(pairingPath: path, deviceIP: ip).get()
+            }.value
+        })
     }
 }
 
-enum PairingImportError: LocalizedError {
-    case emptyClipboard
-    case invalidContents
-
-    var errorDescription: String? {
-        switch self {
-        case .emptyClipboard:
-            return "剪貼簿沒有配對資料。請複製 RPPairing plist 文字或檔案後重試。"
-        case .invalidContents:
-            return "無法辨識配對資料。請複製完整的 RPPairing 配對檔內容後重試。"
-        }
-    }
+struct PairingImportError: LocalizedError {
+    var errorDescription: String? { "無效的配對檔。請選擇完整的 RPPairing plist（上限 64 KB）。" }
 }
