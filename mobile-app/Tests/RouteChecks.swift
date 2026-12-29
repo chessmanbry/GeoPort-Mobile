@@ -2,6 +2,20 @@ import CoreLocation
 import Foundation
 import MapKit
 
+@MainActor
+private final class TestRouteBackground: RouteBackground {
+    private(set) var event: (@MainActor (RouteBackgroundEvent) -> Void)?
+    private(set) var distance: [Double] = []
+    private(set) var finished: [Bool] = []
+
+    func begin(mode: TravelMode, length: Double, event: @escaping @MainActor (RouteBackgroundEvent) -> Void) {
+        precondition(length > 0 && self.event == nil)
+        self.event = event
+    }
+    func update(distance: Double) { self.distance.append(distance) }
+    func finish(success: Bool) { finished.append(success) }
+}
+
 @main
 struct RouteChecks {
     @MainActor
@@ -94,5 +108,72 @@ struct RouteChecks {
         try await Task.sleep(for: .milliseconds(40))
         precondition(session.status == .idle && attempts == 2)
         print("PASS • distance, coordinates, travel modes, tunnel restrictions, storage, arrival, cancellation, retry")
+
+        // Exercise the real playback loop with controlled grants and a local output.
+        var fixes: [Double] = []
+        var clears = 0
+        let recorder = LocationOutput(send: { fixes.append($0.latitude) }, clear: { clears += 1 })
+        let granted = TestRouteBackground()
+        session.start(at: start, plan: short, end: shortEnd, output: recorder, background: granted)
+        precondition(session.backgroundStatus == .requesting)
+        granted.event?(.granted)
+        session.setBackground(true)
+        try await Task.sleep(for: .milliseconds(320))
+        precondition(session.arrived && session.backgroundStatus == .foregroundOnly)
+        precondition(granted.finished == [true] && granted.distance.last == short.length)
+        precondition(fixes.first == start.latitude && fixes.last == shortEnd.latitude)
+        session.setBackground(false)
+        session.stop()
+        try await Task.sleep(for: .milliseconds(60))
+        precondition(clears == 1 && granted.finished == [true])
+
+        let denied = TestRouteBackground()
+        session.start(at: start, plan: short, end: shortEnd, output: recorder, background: denied)
+        denied.event?(.denied)
+        precondition(session.backgroundStatus == .unavailable && denied.finished == [false])
+        session.setBackground(true)
+        try await Task.sleep(for: .milliseconds(240))
+        precondition(!session.arrived && session.travelled == 0)
+        session.setBackground(false)
+        try await Task.sleep(for: .milliseconds(340))
+        precondition(session.arrived)
+        session.stop()
+        try await Task.sleep(for: .milliseconds(60))
+
+        let cancelled = TestRouteBackground()
+        session.start(at: start, plan: leg, end: end, output: recorder, background: cancelled)
+        cancelled.event?(.granted)
+        session.setBackground(true)
+        try await Task.sleep(for: .milliseconds(1300))
+        precondition(session.travelled > 0 && session.travelled < leg.length)
+        precondition(cancelled.distance.last == session.travelled)
+        cancelled.event?(.expired)
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(session.status == .idle && cancelled.finished == [false] && clears == 3)
+        session.setBackground(false)
+
+        let pending = TestRouteBackground()
+        session.start(at: start, plan: leg, end: end, output: recorder, background: pending)
+        session.stop()
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(pending.finished == [false])
+        let pin = TestRouteBackground()
+        session.start(at: start, plan: nil, end: nil, output: recorder, background: pin)
+        pending.event?(.granted)
+        cancelled.event?(.expired)
+        try await Task.sleep(for: .milliseconds(60))
+        precondition(session.status == .active && pin.event == nil && session.backgroundStatus == .foregroundOnly)
+        session.stop()
+        try await Task.sleep(for: .milliseconds(60))
+
+        let preview = TestRouteBackground()
+        session.start(at: start, plan: short, end: shortEnd, output: nil, background: preview)
+        session.setBackground(true)
+        try await Task.sleep(for: .milliseconds(250))
+        precondition(preview.event == nil && !session.arrived && session.travelled == 0)
+        session.setBackground(false)
+        session.stop()
+        try await Task.sleep(for: .milliseconds(60))
+        print("PASS • background progress, arrival, refusal, resume, expiration, late callbacks, fixed pin and preview")
     }
 }

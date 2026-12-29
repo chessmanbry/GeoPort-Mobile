@@ -30,7 +30,7 @@ Windows 使用 `gradlew.bat :app:assembleDebug :app:lintDebug`。
 
 ## iOS
 
-1. 在 Mac 安裝並開啟完整的 Xcode，完成初始設定。iOS 1.1.0 使用 Xcode 27.3 建置。
+1. 在 Mac 安裝並開啟完整的 Xcode，完成初始設定。iOS 測試版 1.1.1 使用 Xcode 27.3 建置。
 2. 開啟 `mobile-app/Locus.xcodeproj`，選擇 `Locus` target。到 **Signing & Capabilities** 選擇自己的 Apple 開發團隊。Bundle ID 衝突時，改為你的唯一 ID。
 3. 接上已啟用「開發者模式」的 iPhone，選實機並按 Run。專案附的定位通訊庫是 arm64 iOS 實機版。
 4. 初次使用依 [iOS 配對說明](mobile-app/SETUP.md) 設定開發者配對與 LocalDevVPN。iOS 18–26 的既有流程需要自行產生及匯入 RPPairing 檔，iOS 27 的手機配對入口沿用上游實作。
@@ -43,4 +43,4 @@ Windows 使用 `gradlew.bat :app:assembleDebug :app:lintDebug`。
 ## 驗證狀態
 
 - Android 16 模擬器已驗證從系統設定授權、地圖選點、設定及更新模擬座標、切換到其他 App 後接收定位、從通知停止、收到正常定位，以及強制關閉後重新開啟並清除。Android 靜態檢查通過。
-- iOS 1.1.0 已驗證 Locus 實機架構 Debug 建置、GeoPortRoutes Release 建置、模擬器啟動及離線核心測試。新版本的系統定位與配對仍待實機驗收。
+- iOS 測試版 1.1.1 已驗證 Locus 實機架構 Debug 建置與簽署、GeoPortRoutes 1.1.0 Release 建置及離線路線測試。背景任務核准、拒絕和中止以測試程式模擬，實機排程、定位與配對仍待驗收。

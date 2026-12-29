@@ -1,4 +1,4 @@
-**iOS 1.1.0** 支援兩點移動、步行與單車速度、常用地點。[iPhone 安裝與操作](mobile-app/SETUP.md) · [隱私與上架準備](mobile-app/MOBILE-README.md)
+**iOS 測試版 1.1.1** 支援兩點移動、步行與單車速度、常用地點。iOS 26 以上可申請背景移動。[iPhone 安裝與操作](mobile-app/SETUP.md) · [隱私與上架準備](mobile-app/MOBILE-README.md)
 
 手機版請從 [GeoPort Mobile 開發與安裝](MOBILE-DEVELOPMENT.md) 開始，並用 VS Code 開啟 `GeoPort.code-workspace`。
 

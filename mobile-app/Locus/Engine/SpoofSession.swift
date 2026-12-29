@@ -31,6 +31,22 @@ struct LocationOutput {
     let clear: () async throws -> Void
 }
 
+enum RouteBackgroundStatus: Equatable {
+    case foregroundOnly, requesting, active, unavailable
+}
+
+enum RouteBackgroundEvent {
+    case granted, denied, expired
+}
+
+/// A single user-started route. The preview target has no system scheduler.
+@MainActor
+protocol RouteBackground: AnyObject {
+    func begin(mode: TravelMode, length: Double, event: @escaping @MainActor (RouteBackgroundEvent) -> Void)
+    func update(distance: Double)
+    func finish(success: Bool)
+}
+
 @MainActor
 final class SpoofSession: ObservableObject {
     @Published private(set) var status: SpoofStatus = .idle
@@ -46,7 +62,10 @@ final class SpoofSession: ObservableObject {
     private let storage: PlaceStorage
     private var playback: Task<Void, Never>?
     private var destination: LocationOutput?
-    private var suspended = false
+    @Published private(set) var backgroundStatus: RouteBackgroundStatus = .foregroundOnly
+    private var backgroundRoute: RouteBackground?
+    private var inBackground = false
+    private var suspended: Bool { inBackground && backgroundStatus != .active }
     private var resumed = false
 
     init(storage: PlaceStorage = PlaceStorage()) {
@@ -67,10 +86,41 @@ final class SpoofSession: ObservableObject {
 
     func setBackground(_ value: Bool) {
         if suspended && !value { resumed = true }
-        suspended = value
+        inBackground = value
     }
 
-    func start(at start: SavedPlace, plan: RoutePlan?, end: SavedPlace?, output: LocationOutput?) {
+    private func requestBackground(_ route: RouteBackground, length: Double) {
+        backgroundRoute = route
+        backgroundStatus = .requesting
+        route.begin(mode: travelMode, length: length) { [weak self, weak route] event in
+            guard let self, let route, self.backgroundRoute === route, !self.isBusy else { return }
+            switch event {
+            case .granted:
+                guard self.backgroundStatus == .requesting else { return }
+                if self.suspended { self.resumed = true }
+                self.backgroundStatus = .active
+                route.update(distance: self.travelled)
+            case .denied:
+                guard self.backgroundStatus == .requesting else { return }
+                self.finishBackground(success: false)
+                self.backgroundStatus = .unavailable
+            case .expired:
+                // The OS also sends expiration when the user cancels in the Live Activity.
+                self.lastError = "背景移動已取消或被 iOS 中止，正在清除模擬定位。"
+                self.stop()
+            }
+        }
+    }
+
+    private func finishBackground(success: Bool) {
+        let route = backgroundRoute
+        backgroundRoute = nil
+        backgroundStatus = .foregroundOnly
+        route?.finish(success: success)
+    }
+
+    func start(at start: SavedPlace, plan: RoutePlan?, end: SavedPlace?, output: LocationOutput?,
+               background: RouteBackground? = nil) {
         guard !isSpoofing, !isBusy, CLLocationCoordinate2DIsValid(start.coordinate) else { return }
         #if !ROUTES_ONLY
         guard output != nil else { lastError = "請先在設定匯入配對檔。"; return }
@@ -102,20 +152,26 @@ final class SpoofSession: ObservableObject {
                         let distance = min(plan.length, travelled + speed * seconds)
                         try await send(plan.position(at: distance))
                         travelled = distance
+                        if backgroundStatus == .active { backgroundRoute?.update(distance: distance) }
                     }
                     arrived = true
                     if let end { pushNamedRecent(name: end.label, coordinate: end.coordinate) }
+                    finishBackground(success: true)
                 }
-                // Hold the last fix until Stop. No background services or preview keep-alive.
+                // The finite background job ends at arrival. Only refresh a held fix in the foreground.
                 while output != nil {
                     try await Task.sleep(for: .seconds(8))
-                    if !suspended, !isBusy, let current = simulated { try await send(current) }
+                    if !inBackground, !isBusy, let current = simulated { try await send(current) }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                finishBackground(success: false)
                 lastError = error.localizedDescription
                 status = simulated == nil ? .idle : .dropped("連線中斷，請重試停止")
             }
+        }
+        if let plan, let background, output != nil, !inBackground {
+            requestBackground(background, length: plan.length)
         }
     }
 
@@ -155,7 +211,10 @@ final class SpoofSession: ObservableObject {
         Task {
             // Wait for an in-flight native call before clearing. No late fix after Stop.
             await pending?.value
-            defer { isBusy = false }
+            defer {
+                finishBackground(success: false)
+                isBusy = false
+            }
             do {
                 try await destination?.clear()
                 destination = nil

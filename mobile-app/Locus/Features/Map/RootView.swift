@@ -22,6 +22,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
     #if !ROUTES_ONLY
     @EnvironmentObject private var pairing: PairingStore
+    @AppStorage("geoport.backgroundRoutes") private var backgroundRoutes = true
     @State private var showSettings = false
     @State private var routeMode = false
     #else
@@ -222,6 +223,16 @@ struct RootView: View {
                                 .font(.subheadline)
                         }
                     }
+                    #if !ROUTES_ONLY
+                    if #available(iOS 26.0, *) {
+                        Toggle(isOn: $backgroundRoutes) {
+                            Label("切換 App 後繼續移動", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.subheadline)
+                        }
+                    } else {
+                        Text("背景移動需要 iOS 26 或以上版本。").font(.caption).foregroundStyle(.secondary)
+                    }
+                    #endif
                 }
             }
             if routeMode { routeDetails }
@@ -265,8 +276,24 @@ struct RootView: View {
             let seconds = Int(ceil(remaining / session.travelMode.baseSpeed))
             if session.isSpoofing {
                 ProgressView(value: min(1, session.travelled / plan.length))
-                if !session.arrived {
-                    Text("請保持在前景，切到背景會暫停移動").font(.caption).foregroundStyle(.secondary)
+                if !session.arrived && !session.isBusy && !session.status.isDropped {
+                    Group {
+                        switch session.backgroundStatus {
+                        case .foregroundOnly:
+                            Text("切到背景會暫停移動").foregroundStyle(.secondary)
+                        case .requesting:
+                            Text("正在申請背景執行，請稍候…")
+                        case .active:
+                            if session.status == .active {
+                                Label("背景移動已啟用，可切換 App", systemImage: "checkmark.circle.fill")
+                                    .foregroundStyle(.teal)
+                            } else {
+                                Text("正在連接定位通道，請稍候…")
+                            }
+                        case .unavailable:
+                            Text("iOS 未允許背景執行，本次請保持在前景。").foregroundStyle(.orange)
+                        }
+                    }.font(.caption.weight(.medium))
                 }
                 Text(session.arrived ? "已抵達終點，停留至按下停止" : "\(start?.label ?? "") → \(end?.label ?? "")")
                     .lineLimit(1).font(.subheadline.bold())
@@ -307,12 +334,17 @@ struct RootView: View {
             } else {
                 Button {
                     guard let start else { return }
+                    var background: RouteBackground?
                     #if ROUTES_ONLY
                     let output: LocationOutput? = nil
                     #else
                     guard let output = pairing.output else { showSettings = true; return }
+                    if #available(iOS 26.0, *), backgroundRoutes, routeMode {
+                        background = DeviceRouteBackground()
+                    }
                     #endif
-                    session.start(at: start, plan: plan, end: routeMode ? end : nil, output: output)
+                    session.start(at: start, plan: plan, end: routeMode ? end : nil,
+                                  output: output, background: background)
                 } label: {
                     #if ROUTES_ONLY
                     Label("開始預覽", systemImage: "play.fill").frame(maxWidth: .infinity)

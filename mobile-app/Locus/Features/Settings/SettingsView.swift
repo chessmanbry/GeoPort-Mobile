@@ -93,7 +93,7 @@ struct SettingsView: View {
                 }
 
                 Section("隱私") {
-                    Text("收藏與最近使用地點儲存在手機內。地圖、搜尋與道路規劃使用 Apple 服務。移動時請保持 App 在前景。")
+                    Text("收藏與最近使用地點儲存在手機內。地圖、搜尋與道路規劃使用 Apple 服務。iOS 26 以上可申請背景移動。系統會顯示進度，取消背景任務會停止模擬。若系統資源不足，移動可能中止。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

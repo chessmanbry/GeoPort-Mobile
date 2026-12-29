@@ -1,4 +1,4 @@
-# GeoPort Mobile 1.1.0｜隱私與建置說明
+# GeoPort Mobile 1.1.1｜隱私與建置說明
 
 [安裝及實機驗收](SETUP.md)
 
@@ -10,7 +10,8 @@
 
 ## 資料流與保護
 
-- App 不要求讀取真實 GPS，不再使用持續背景定位或靜音音訊。進入背景會暫停路線，定位通道的狀態仍取決於系統和 VPN。
+- App 不要求讀取真實 GPS，不再使用持續背景定位或靜音音訊。Locus 僅在使用者開啟背景移動並按下兩點路線的開始按鈕時，向 iOS 26 以上申請 [Apple 持續背景任務](https://developer.apple.com/documentation/backgroundtasks/performing-long-running-tasks-on-ios-and-ipados)。任務使用立即執行策略，不排隊補跑。進度依成功送出的路程計算，系統介面只顯示移動模式和進度，不含地名或座標。
+- 背景執行須由系統核准。尚未核准、系統拒絕或未開啟時，離開 App 會暫停移動。抵達、停止或連線失敗都會結束任務。取消或逾時時嘗試清除模擬定位。強制關閉或系統直接終止程序時不保證收到通知。定點與抵達後的停留不會申請背景執行。
 - Apple 地圖載入地圖資料。按下搜尋會將查詢交由 Apple 處理。道路規劃會送出起終點與交通模式。直線計算在本機完成。地圖服務仍可能連網。
 - 常用地點及最近使用由原先的 UserDefaults 搬到 Application Support，原子寫入成功後才移除舊副本。配對與地點目錄排除備份並使用 iOS 檔案保護。資料可在 App 內刪除。舊版備份、來源副本與先前的剪貼簿內容不在 App 控制範圍。
 - 開發版只接受使用者選取的本機配對檔或手動啟動的裝置配對。限制 64 KB，以 plist 及 idevice 解析器驗證，驗證通過才替換。移除剪貼簿與外部網址自動匯入。配對碼只在前景顯示，配對服務逾時停止廣播。通道限定私人 IPv4 位址，請只使用受信任的本機通道。
@@ -24,7 +25,7 @@
     xcodebuild -project mobile-app/Locus.xcodeproj -scheme Locus -configuration Debug -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
     xcodebuild -project mobile-app/Locus.xcodeproj -scheme GeoPortRoutes -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 
-離線測試使用暫存資料夾及測試用的定位輸出，涵蓋距離插值、速度、常用地點移轉、通道位址限制、到達、取消與重試。請另以實機確認 iOS 版本、配對、前景移動與停止恢復。
+離線測試使用暫存資料夾及測試用的定位輸出，涵蓋距離插值、速度、常用地點移轉、通道位址限制、到達、取消、重試與模擬背景執行授權的生命週期。請另以實機確認 iOS 版本、配對、背景排程、前背景移動與停止恢復。
 
 ## 原始碼與授權
 

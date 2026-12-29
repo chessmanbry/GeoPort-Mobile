@@ -38,6 +38,14 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).route.*</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>processing</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用於在你啟動配對時提供本機配對服務，並透過 LocalDevVPN 連接這部測試裝置。</string>
 	<key>NSBonjourServices</key>
